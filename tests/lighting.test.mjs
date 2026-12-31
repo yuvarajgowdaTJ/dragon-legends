@@ -1,0 +1,8 @@
+import test from 'node:test';import assert from 'node:assert/strict';import fs from 'node:fs';
+import {sampleLighting,LIGHT_KEYS,PARTICLE_CAPS} from '../src/world/lighting-core.js';
+test('keyframes cover cycle phases',()=>{assert.deepEqual(LIGHT_KEYS.map(k=>k.name),['morning','day','afternoon','sunset','twilight','night','deep-night','dawn'])});
+test('continuity no jumps',()=>{let prev=sampleLighting(0);for(let t=1;t<240;t++){const c=sampleLighting(t);assert.ok(Math.abs(c.hemiI-prev.hemiI)<.08,t);assert.ok(Math.abs(c.exposure-prev.exposure)<.02);prev=c}});
+test('floors all times',()=>{for(let t=0;t<240;t+=2){const c=sampleLighting(t);assert.ok(c.hemiI>=.55&&c.sunI>=.42&&c.exposure>=1.05&&c.exposure<=1.18)}});
+test('stars night not day, sunset warm',()=>{assert.equal(sampleLighting(53).star,0);assert.ok(sampleLighting(180).star>.9);const s=sampleLighting(127);assert.ok((s.horizon>>16)>200)});
+test('particle caps + wiring',()=>{assert.ok(PARTICLE_CAPS.weather<=900&&PARTICLE_CAPS.motes<=260);const a=fs.readFileSync(new URL('../src/world/atmosphere.js',import.meta.url),'utf8');assert.match(a,/sampleLighting/);assert.match(a,/MOTES=260/);const sky=fs.readFileSync(new URL('../src/world/sky.js',import.meta.url),'utf8');assert.match(sky,/starF/);assert.match(sky,/moon/);const w=fs.readFileSync(new URL('../src/world/water.js',import.meta.url),'utf8');assert.match(w,/nightF/)});
+test('palace/dungeon lights present, version',()=>{assert.match(fs.readFileSync(new URL('../src/world/palace.js',import.meta.url),'utf8'),/PointLight/);assert.match(fs.readFileSync(new URL('../src/dungeon/dungeons.js',import.meta.url),'utf8'),/PointLight/);assert.equal(JSON.parse(fs.readFileSync(new URL('../package.json',import.meta.url),'utf8')).version,'11.0.0')});
