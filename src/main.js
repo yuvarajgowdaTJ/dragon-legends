@@ -32,20 +32,29 @@ import {createAtmosphere} from './world/atmosphere.js';
 import {createDungeons} from './dungeon/dungeons.js';
 import {createWorldPolish} from './world/world-polish.js';
 
+// Async init: yields between creation steps (see bootStep) without
+// requiring top-level-await browser support.
+(async()=>{
 const renderer=new THREE.WebGLRenderer({antialias:true,powerPreference:'high-performance'});
-renderer.setPixelRatio(Math.min(devicePixelRatio,1.5));renderer.setSize(innerWidth,innerHeight);
+renderer.setPixelRatio(Math.min(devicePixelRatio,1.25)); // start conservative, adaptive quality steps up with headroomrenderer.setSize(innerWidth,innerHeight);
 renderer.shadowMap.enabled=true;renderer.shadowMap.type=THREE.PCFSoftShadowMap;
 renderer.toneMapping=THREE.ACESFilmicToneMapping;renderer.toneMappingExposure=1.14; // V7.1 brighter, sunset-safe
 document.body.prepend(renderer.domElement);
+// Yield between heavy creation steps so the boot screen actually paints
+// and updates instead of freezing for the whole synchronous build.
+const bootStep=async msg=>{const m=document.getElementById('boot-msg');if(m)m.textContent=msg;await new Promise(r=>requestAnimationFrame(()=>setTimeout(r,0)))};
+await bootStep('waking the dragons…');
 
 const scene=new THREE.Scene(),hud=createHud();
 const sky=createSky(scene),water=createWater(scene);scene.add(createTerrain());
 const world=createScenery(scene),hero=createCharacter();scene.add(hero.root);
+await bootStep('building the kingdoms…');
 const regions3d=createRegions(scene,world.colliders,world.islands);
 createEmerald(scene,world.colliders);
 world.landmarks=createKingdoms(scene,world.colliders);
 // Stage 10: palace progression hooks. Closures reference systems
 // created below; they are only called after the first frame.
+await bootStep('raising the Dragon Palace…');
 const palace=createPalace(scene,world.colliders,{
   getState:()=>eggs.state,
   persist:()=>eggs.persist(),
@@ -58,6 +67,7 @@ const worldPolish=createWorldPolish(scene,world.colliders,world.islands);
 const view=createCamera(renderer.domElement,hero.root.position,world.colliders,world.islands);
 const move=createController(hero,world.colliders,hud.state,world.islands);
 const fx=createEffects(scene),sfx=createAudio();
+await bootStep('summoning Zephyra…');
 const dragon=createDragon(scene,world.colliders),voice=createVoice(view.cam,dragon.model.bones.head);
 const ridingRef={mounted:false};
 const eggs=createEggSystem(scene,{hud,dragon,sfx,islands:world.islands,riding:ridingRef});
@@ -65,15 +75,18 @@ const riding=createRiding(scene,{dragon,hero,move,view,hud,eggs,world,sfx,fx});
 Object.defineProperty(ridingRef,'mounted',{get:()=>riding.mounted});
 const dragonUI=createDragonUI(dragon,hud,voice,eggs,riding);
 const sanctuary=createSanctuary(scene,{eggs,hud,riding,colliders:world.colliders});
+await bootStep('arming for adventure…');
 const combat=createCombat(scene,{hero,dragon,hud,view,riding,sfx,eggs,world});
 dragon.voice=voice;
 const adventure=createAdventure(scene,{hero,hud,eggs,combat,dragon,move,riding,sfx,world});
 const tracker=createTracker(world.landmarks);
 const atmosphere=createAtmosphere(scene,{sky});
+await bootStep('carving the dungeons…');
 const dungeons=createDungeons(scene,{hero,hud,eggs,combat,dragon,move,riding,view,world,adventure,atmosphere});
 let wasRolling=false,rollDustT=0,crystalT=0,booted=false;
 addEventListener('resize',()=>{view.cam.aspect=innerWidth/innerHeight;view.cam.updateProjectionMatrix();renderer.setSize(innerWidth,innerHeight)});
 
+await bootStep('lighting the world…');
 const composer=new EffectComposer(renderer,new THREE.WebGLRenderTarget(1,1,{type:THREE.HalfFloatType,samples:4}));
 composer.addPass(new RenderPass(scene,view.cam));
 composer.addPass(new UnrealBloomPass(new THREE.Vector2(innerWidth/2,innerHeight/2),.45,.5,.95));
@@ -106,6 +119,17 @@ function applyQuality(q){
 }
 renderer.info.autoReset=false; // perf: count the whole frame incl. composer
 
+// Start at a quality the device can sustain: software renderers and
+// low-power/mobile devices begin stepped down; adaptive quality below
+// steps back up when there is headroom, so capable GPUs lose nothing.
+try{
+  const gl=renderer.getContext(),ext=gl.getExtension('WEBGL_debug_renderer_info');
+  const gpu=ext?String(gl.getParameter(ext.UNMASKED_RENDERER_WEBGL)):'';
+  const software=/swiftshader|llvmpipe|software/i.test(gpu);
+  const lowPower=(navigator.hardwareConcurrency||8)<=4||(navigator.deviceMemory||8)<=4||/Mobi|Android|iPhone|iPad/i.test(navigator.userAgent);
+  if(software)applyQuality(3);else if(lowPower)applyQuality(2);
+}catch{/* quality detection is best-effort */}
+perf.initialQuality=quality;
 // Debug/automation handle (headless checks drive the real game through it)
 window.__dragonLegends={scene,hero,palace,sanctuary,eggs,move,view,dragon,riding,hud,world,combat,adventure,dungeons,atmosphere,worldPolish,renderer,perf};
 const clock=new THREE.Clock();let t=0,tick=0;
@@ -132,8 +156,8 @@ renderer.setAnimationLoop(()=>{
   lastFrameNow=nowMs;perf.frameMs=frameEma;
   renderer.info.reset();
   // Real-time based (game dt is clamped, so it lags under heavy load).
-  if(nowMs-bootNow>4000&&nowMs>qualityNext){
-    qualityNext=nowMs+2500;
+  if(nowMs-bootNow>1500&&nowMs>qualityNext){
+    qualityNext=nowMs+1500;
     if(frameEma>26&&quality<3)applyQuality(quality+1);
     else if(frameEma<12.5&&quality>0)applyQuality(quality-1);
   }
@@ -171,7 +195,9 @@ renderer.setAnimationLoop(()=>{
   safe('Dungeons',()=>dungeons.update(dt,t,motion));
   safe('Atmosphere',()=>{const at=atmosphere.update(dt,t,hero.root.position,adventure.region);if(at?.exposure)renderer.toneMappingExposure=at.exposure;atmosphere.setMuted?.(sfx.muted)});
   safe('Render',()=>{(bloom&&QUALITY[quality].bloom)?composer.render():renderer.render(scene,view.cam)});
-  if(!booted){booted=true;const b=document.getElementById('boot');if(b){b.style.opacity='0';setTimeout(()=>b.remove(),500)}}
+  if(!booted){booted=true;window.__dragonLegendsReady=performance.now();dispatchEvent(new Event('dragon-legends-ready'));const b=document.getElementById('boot');if(b){b.style.opacity='0';setTimeout(()=>b.remove(),500)}}
   perf.drawCalls=renderer.info.render.calls;
   perf.triangles=renderer.info.render.triangles;
 });
+
+})().catch(err=>{console.error('Dragon Legends failed to start',err);const m=document.getElementById('boot-msg');if(m)m.textContent='Something went wrong loading — please refresh.';window.__dragonLegendsBootError=String(err&&err.message||err)});
